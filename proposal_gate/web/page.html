@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1b1f24; --muted: #5d6673; --line: #dde1e6;
+  --accent: #2459d6; --accent-text: #ffffff; --ok: #1f7a3f; --ok-bg: #e7f5ec;
+  --warn: #8a5300; --warn-bg: #fff4e0; --bad: #b3261e; --bad-bg: #fdeceb; --code-bg: #f1f3f5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111417; --panel: #1a1e23; --text: #e6e9ed; --muted: #9aa4b1; --line: #2c333b;
+    --accent: #6d9bff; --accent-text: #0b1020; --ok: #7bd69a; --ok-bg: #16301f;
+    --warn: #f0b75a; --warn-bg: #33270f; --bad: #ff8a80; --bad-bg: #3a1714; --code-bg: #22282f;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+  padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 18px; margin: 0; }
+main { display: grid; grid-template-columns: minmax(240px, 340px) 1fr; gap: 16px; padding: 16px 20px;
+  max-width: 1200px; margin: 0 auto; }
+@media (max-width: 760px) { main { grid-template-columns: 1fr; padding: 12px 16px; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { padding: 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
+.list li:hover { background: var(--code-bg); }
+.list li.active { border-color: var(--accent); }
+.list .sum { font-weight: 600; overflow-wrap: anywhere; }
+.muted { color: var(--muted); font-size: 13px; }
+button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--panel);
+  color: var(--text); padding: 7px 14px; cursor: pointer; }
+button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+h2 { font-size: 17px; margin: 0 0 6px; overflow-wrap: anywhere; }
+h3 { font-size: 14px; margin: 18px 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+pre, code { font: 13px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
+pre { background: var(--code-bg); padding: 8px 10px; border-radius: 6px; margin: 4px 0 0; overflow-x: auto;
+  white-space: pre-wrap; overflow-wrap: anywhere; }
+.req { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 8px; }
+.req.send { border-color: var(--ok); }
+.req.drop { border-color: var(--bad); }
+.tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 99px; margin-right: 6px; }
+.tag.ok { background: var(--ok-bg); color: var(--ok); }
+.tag.bad { background: var(--bad-bg); color: var(--bad); }
+.note { padding: 10px 12px; border-radius: 8px; margin: 10px 0; overflow-wrap: anywhere; }
+.note.warn { background: var(--warn-bg); color: var(--warn); }
+.note.bad { background: var(--bad-bg); color: var(--bad); }
+.note.ok { background: var(--ok-bg); color: var(--ok); }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top;
+  overflow-wrap: anywhere; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+.empty { color: var(--muted); padding: 20px 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{TITLE}}</h1>
+  <div class="row">
+    <button id="refresh">Refresh</button>
+    <button id="batch" class="primary">Preview all pending</button>
+  </div>
+</header>
+<main>
+  <section class="panel">
+    <h3 style="margin-top:0">Pending</h3>
+    <ul class="list" id="list"></ul>
+  </section>
+  <section class="panel" id="detail"><div class="empty">Choose a proposal to see what it would do.</div></section>
+</main>
+<script>
+"use strict";
+// Everything shown here came from an agent: it is only ever inserted as text.
+const H = { "Content-Type": "application/json", "X-Proposal-Gate": "1" };
+let current = null;
+
+function el(tag, attrs, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) node.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid != null) node.append(kid instanceof Node ? kid : String(kid));
+  return node;
+}
+const fmt = (v) => JSON.stringify(v, null, 2);
+const when = (iso) => iso ? new Date(iso).toLocaleString() : "";
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : { method: "POST", headers: H, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, data };
+}
+
+async function loadList() {
+  const { data } = await api("/api/proposals?status=pending");
+  const list = document.getElementById("list");
+  list.replaceChildren();
+  if (!Array.isArray(data) || !data.length) { list.append(el("li", { class: "empty" }, "Nothing is waiting.")); return; }
+  for (const p of data) {
+    list.append(el("li", { class: current === p.id ? "active" : "", onclick: () => openOne(p.id) },
+      el("div", { class: "sum" }, `#${p.id} ${p.summary}`),
+      el("div", { class: "muted" }, `${p.requests.length} request(s) · by ${p.proposed_by} · ${when(p.created_at)}`)));
+  }
+}
+
+function requestBox(r, sendState) {
+  const cls = sendState === undefined ? "req" : (sendState.send ? "req send" : "req drop");
+  return el("div", { class: cls },
+    sendState === undefined ? null : (sendState.send ? el("span", { class: "tag ok" }, "will send")
+      : el("span", { class: "tag bad" }, "will NOT send")),
+    el("code", {}, `${r.method} ${r.path}`), el("span", { class: "muted" }, `  (${r.action})`),
+    Object.keys(r.body || {}).length ? el("pre", {}, fmt(r.body)) : null,
+    sendState && sendState.dropped_because ? el("div", { class: "muted" }, sendState.dropped_because) : null);
+}
+
+function changesTable(changes) {
+  return el("table", {}, el("tr", {}, el("th", {}, "what"), el("th", {}, "was"), el("th", {}, "now")),
+    changes.map((c) => el("tr", {}, el("td", {}, el("code", {}, c.path)),
+      el("td", {}, c.kind === "added" ? "(absent)" : fmt(c.before)),
+      el("td", {}, c.kind === "removed" ? "(absent)" : fmt(c.after)))));
+}
+
+function previewView(pv) {
+  const out = [el("h3", {}, "Preview against the live system")];
+  if (pv.problems.length) out.push(el("div", { class: "note warn" },
+    pv.problems.join(". ") + ". It cannot be approved as it stands: reject it and let the agent re-propose."));
+  else out.push(el("div", { class: "note ok" }, "Nothing has changed since it was proposed. This is exactly what will run."));
+  out.push(...pv.requests.map((r) => requestBox(r, r)));
+  if (pv.since_proposal.length) out.push(el("h3", {}, "Changed since it was proposed"), changesTable(pv.since_proposal));
+  return out;
+}
+
+async function openOne(id) {
+  current = id;
+  loadList();
+  const detail = document.getElementById("detail");
+  const { status, data: p } = await api(`/api/proposals/${id}`);
+  if (status !== 200) { detail.replaceChildren(el("div", { class: "note bad" }, "Not found.")); return; }
+  const area = el("div");
+  const previewBtn = el("button", { class: "primary", onclick: () => doPreview(id, area) }, "Preview");
+  const rejectBtn = el("button", { class: "danger", onclick: () => doReject(id, area) }, "Reject");
+  detail.replaceChildren(
+    el("h2", {}, `#${p.id} ${p.summary}`),
+    el("div", { class: "muted" }, `Proposed by ${p.proposed_by} · ${when(p.created_at)} · expires ${when(p.expires_at)} · ${p.status}`),
+    p.reason ? el("p", {}, p.reason) : null,
+    el("h3", {}, "Requests as proposed"), p.requests.map((r) => requestBox(r)),
+    p.status === "pending" ? el("div", { class: "row" }, previewBtn, rejectBtn) : null,
+    area);
+}
+
+async function doPreview(id, area) {
+  const { status, data } = await api(`/api/proposals/${id}/preview`, {});
+  if (status !== 200) { area.replaceChildren(el("div", { class: "note bad" }, data.detail || data.code || "Refused.")); return; }
+  const approve = el("button", { class: "primary", disabled: !data.confirmable,
+    onclick: () => doConfirm(id, data.token, area) }, "Approve exactly this");
+  area.replaceChildren(...previewView(data), el("div", { class: "row" }, approve));
+}
+
+async function doConfirm(id, token, area) {
+  const { status, data } = await api(`/api/proposals/${id}/confirm`, { token });
+  if (status === 200) {
+    area.replaceChildren(el("div", { class: data.ok ? "note ok" : "note bad" },
+      data.ok ? "Done. Every request was applied." : `Stopped: ${data.error}`),
+      data.results.map((r) => el("div", { class: "muted" }, `${r.index + 1}. ${r.method} ${r.path}: ${r.sent ? (r.ok ? "ok" : "not ok") : "not sent"} ${r.detail || ""}`)));
+    loadList();
+    return;
+  }
+  const kids = [el("div", { class: "note bad" }, `Nothing was sent: ${data.detail || data.code}`)];
+  if (data.changes && data.changes.length) kids.push(el("h3", {}, "Changed since your preview"), changesTable(data.changes));
+  if (data.preview) {
+    kids.push(...previewView(data.preview));
+    kids.push(el("div", { class: "row" }, el("button", { class: "primary", disabled: !data.preview.confirmable,
+      onclick: () => doConfirm(id, data.preview.token, area) }, "Approve this new preview")));
+  }
+  area.replaceChildren(...kids);
+}
+
+async function doReject(id, area) {
+  const note = prompt("Reject this proposal. Note (optional):");
+  if (note === null) return;
+  const { status, data } = await api(`/api/proposals/${id}/reject`, { note: note || null });
+  area.replaceChildren(el("div", { class: status === 200 ? "note ok" : "note bad" },
+    status === 200 ? "Rejected." : (data.detail || "Refused.")));
+  loadList();
+}
+
+async function batch() {
+  current = null;
+  const detail = document.getElementById("detail");
+  const { data } = await api("/api/preview-all", {});
+  if (!data.length) { detail.replaceChildren(el("div", { class: "empty" }, "Nothing is waiting.")); return; }
+  const picks = [];
+  const cards = data.map((item) => {
+    if (item.refused) return el("div", { class: "card" }, el("div", { class: "note bad" },
+      `#${item.refused.proposal_id}: ${item.refused.detail || item.refused.code}`));
+    const pv = item.preview;
+    const box = el("input", { type: "checkbox", checked: pv.confirmable, disabled: !pv.confirmable });
+    if (pv.confirmable) picks.push({ box, id: pv.proposal.id, token: pv.token });
+    return el("div", { class: "card" },
+      el("label", { class: "row" }, box, el("strong", {}, `#${pv.proposal.id} ${pv.proposal.summary}`)),
+      ...previewView(pv));
+  });
+  const results = el("div");
+  const go = el("button", { class: "primary", onclick: async () => {
+    const items = picks.filter((p) => p.box.checked).map((p) => ({ id: p.id, token: p.token }));
+    if (!items.length) return;
+    go.disabled = true;
+    const { data: out } = await api("/api/confirm-all", { items });
+    results.replaceChildren(...out.map((r) => r.outcome
+      ? el("div", { class: r.outcome.ok ? "note ok" : "note bad" }, `#${r.outcome.proposal_id}: ${r.outcome.ok ? "done" : "stopped: " + r.outcome.error}`)
+      : el("div", { class: "note bad" }, `#${r.refused.proposal_id}: nothing sent (${r.refused.detail || r.refused.code})`)));
+    loadList();
+  } }, `Approve the ${picks.length} confirmable preview(s)`);
+  detail.replaceChildren(el("h2", {}, "Every pending proposal, previewed now"),
+    el("p", { class: "muted" }, "Each one is re-checked against the live system again when you approve; any that moved is refused on its own."),
+    ...cards, el("div", { class: "row" }, go), results);
+}
+
+document.getElementById("refresh").addEventListener("click", loadList);
+document.getElementById("batch").addEventListener("click", batch);
+loadList();
+</script>
+</body>
+</html>
